@@ -1,0 +1,83 @@
+{
+  "schema": 1,
+  "gameId": "m6lvi729f68c",
+  "title": "一発！テーブルクロス引き 3D",
+  "versionId": "9de8644f-33e0-4599-9b55-486d816bfa0e",
+  "snapshotAt": "2026-12-29T05:46:29.429Z",
+  "playUrl": "https://gcn-play.com/play/m6lvi729f68c",
+  "files": [
+    {
+      "path": "README.md",
+      "mime": "text/markdown; charset=utf-8",
+      "bytes": 1889,
+      "sha256": "166d4f2f7890399954040d04c3c06cd29e6f73fbebe891ecbdb10100bd76b76b"
+    },
+    {
+      "path": "index.html",
+      "mime": "text/html; charset=utf-8",
+      "bytes": 5630953,
+      "sha256": "11f1394733decac3c980b5e83b565372a58803998f2124501c076be96e3ae4d9"
+    },
+    {
+      "path": "assets/models/cat.glb",
+      "mime": "model/gltf-binary",
+      "bytes": 288552,
+      "sha256": "0e6fe33c28ba40bda8be3ac3d2683a3f9ce0e8f93f51c505f5af28c59b2c1e63"
+    },
+    {
+      "path": "assets/models/silver.glb",
+      "mime": "model/gltf-binary",
+      "bytes": 296680,
+      "sha256": "c52209da62a725e31c6cfd66543fb9d37a10f1e5c37609e3b538ad9a3b2791df"
+    },
+    {
+      "path": "assets/models/vase.glb",
+      "mime": "model/gltf-binary",
+      "bytes": 353864,
+      "sha256": "96341e2fc64f19a7856789a36107dd99259cbfd46dcbc0c9a1e989214485199c"
+    },
+    {
+      "path": "assets/music/show.wav",
+      "mime": "audio/wav",
+      "bytes": 1323044,
+      "sha256": "43884f31ad00ebe37bd83ed0a06b60e34e24f5ebc77e169f93a3a87c921860d3"
+    },
+    {
+      "path": "assets/sfx/bravo.mp3",
+      "mime": "audio/mpeg",
+      "bytes": 29325,
+      "sha256": "0bf067bfa03e85ef8499de7cae2ee03599ec5e97a9e7d42539924fed880fc825"
+    },
+    {
+      "path": "assets/sfx/cheer.wav",
+      "mime": "audio/wav",
+      "bytes": 352878,
+      "sha256": "1c63d8ee4f0cd13f4e829fb32d3ac344d6834a66393677ce69e3a600769b1907"
+    },
+    {
+      "path": "assets/sfx/oops.mp3",
+      "mime": "audio/mpeg",
+      "bytes": 29325,
+      "sha256": "6d59f088961a17d169ddaa150e658070abd4025aef5eec94baa77f99149e4b70"
+    },
+    {
+      "path": "assets/sfx/sigh.wav",
+      "mime": "audio/wav",
+      "bytes": 352878,
+      "sha256": "045f62db0af265bee5a3140f172a7900f91574057f55a218c0072540bc9dfc4b"
+    },
+    {
+      "path": "assets/sfx/smash.wav",
+      "mime": "audio/wav",
+      "bytes": 352878,
+      "sha256": "7d0a3fe865eb036fdf5d38b462e70222a1d03b783923863dae3c5e6f1f595d40"
+    },
+    {
+      "path": "assets/sfx/swish.wav",
+      "mime": "audio/wav",
+      "bytes": 176478,
+      "sha256": "c12c592aeb87b397188cd1ceb27210d8afd55608067c16d9de29aff369abed0e"
+    }
+  ],
+  "skipped": []
+}
