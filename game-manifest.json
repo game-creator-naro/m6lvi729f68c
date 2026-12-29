@@ -1,16 +1,16 @@
 {
   "schema": 1,
   "gameId": "m6lvi729f68c",
-  "title": "無題のゲーム",
+  "title": "一発！テーブルクロス引き 3D",
   "versionId": "9de8644f-33e0-4599-9b55-486d816bfa0e",
-  "snapshotAt": "2026-12-29T05:40:17.050Z",
+  "snapshotAt": "2026-12-29T05:46:29.429Z",
   "playUrl": "https://gcn-play.com/play/m6lvi729f68c",
   "files": [
     {
       "path": "README.md",
       "mime": "text/markdown; charset=utf-8",
-      "bytes": 1868,
-      "sha256": "f39ceee82276c76752ae847df2a4288b7342fdd6bb4d1b35bc7893902782e95a"
+      "bytes": 1889,
+      "sha256": "166d4f2f7890399954040d04c3c06cd29e6f73fbebe891ecbdb10100bd76b76b"
     },
     {
       "path": "index.html",
