@@ -2,8 +2,8 @@
   "schema": 1,
   "gameId": "m6lvi729f68c",
   "title": "一発！テーブルクロス引き 3D",
-  "versionId": "9de8644f-33e0-4599-9b55-486d816bfa0e",
-  "snapshotAt": "2026-12-29T05:46:29.429Z",
+  "versionId": "a7729dd5-8de7-4506-ab09-12baaaf1a972",
+  "snapshotAt": "2026-12-30T07:04:32.521Z",
   "playUrl": "https://gcn-play.com/play/m6lvi729f68c",
   "files": [
     {
@@ -15,8 +15,8 @@
     {
       "path": "index.html",
       "mime": "text/html; charset=utf-8",
-      "bytes": 5630953,
-      "sha256": "11f1394733decac3c980b5e83b565372a58803998f2124501c076be96e3ae4d9"
+      "bytes": 5642766,
+      "sha256": "b78509817b9b5bc93423bc68d88d9bc31722cafb68921b6a831cf32bf69bd14a"
     },
     {
       "path": "assets/models/cat.glb",
