@@ -5159,7 +5159,30 @@ function drape(){
  }}
  pos.needsUpdate=true;clothGeo.computeVertexNormals()
 }
+// 台上では列の横位置は一定。波で前後する行を探し、描画と同じ三角形で高さを補間する。
+function clothHeight(x,z){
+ const pos=clothGeo.attributes.position,idx=clothGeo.index;
+ const col=(x-pos.getX(0))*40/3.86;
+ if(col<0||col>40)return -Infinity;
+ const i=min(39,Math.floor(col)),row=Math.floor((z+1.43-scroll)*48/4.3);
+ // 奥行きの変位は最大0.06で、格子の一段分より小さい。
+ for(let j=max(0,row-1);j<=min(47,row+1);j++){
+ for(let k=0;k<2;k++){
+ const offset=(j*40+i)*6+3*k;
+ const a=idx.getX(offset),b=idx.getX(offset+1),c=idx.getX(offset+2);
+ const ax=pos.getX(a),az=pos.getZ(a),bx=pos.getX(b)-ax,bz=pos.getZ(b)-az;
+ const cx=pos.getX(c)-ax,cz=pos.getZ(c)-az,det=bx*cz-bz*cx;
+ if(abs(det)<1e-9)continue;
+ const u=((x-ax)*cz-(z-az)*cx)/det,v=((z-az)*bx-(x-ax)*bz)/det;
+ if(u>=-1e-6&&v>=-1e-6&&u+v<=1.000001)return (1-u-v)*pos.getY(a)+u*pos.getY(b)+v*pos.getY(c)
+ }
+ }
+ return -Infinity
+}
+const standMetal=metal(0xeaf4ff,.38);
+standMetal.emissive.setHex(0x182638);
 const models={},targets={vase:[.88,2.35,.88],silver:[.74,1.22,.38],cat:[1.05,.68,.4]};
+let uprightSilver=null;
 for(const id of Object.keys(targets)){
  const u=GCN.assets.models&&GCN.assets.models[id];
  if(u&&rn.isWebGLRenderer&&T.GLTFLoader)try{new T.GLTFLoader().load(u,g=>{
@@ -5167,11 +5190,220 @@ for(const id of Object.keys(targets)){
  let o=g.scene,b=new T.Box3().setFromObject(o),s=b.getSize(new T.Vector3()),m=max(s.x,s.y,s.z);
  if(!(m>0))return;o.scale.multiplyScalar(2/m);b.setFromObject(o);let center=b.getCenter(new T.Vector3());o.position.x-=center.x;o.position.z-=center.z;o.position.y-=b.min.y;
  let root=new T.Group();root.add(o);b.setFromObject(root).getSize(s);if(min(s.x,s.y,s.z)<.001)return;
+ const raw=id==='silver'?root.clone(true):null;
  if(id==='cat'&&s.z>s.x){let pivot=new T.Group();pivot.add(root);root.rotation.y=pi/2;root=pivot;b.setFromObject(root).getSize(s)}
  let a=targets[id];root.scale.set(a[0]/s.x,a[1]/s.y,a[2]/s.z);b.setFromObject(root).getSize(s);
  const profile=id==='vase'?vaseSections(root,s.y):null;
  models[id]={root,size:s,profile,clip:g.animations&&g.animations.find(q=>/walk/i.test(q.name))};
+ if(raw)try{uprightSilver=inspectStand(raw)}catch(e){uprightSilver=null}
  },undefined,()=>{})}catch(e){}
+}
+// 下から上へ輪郭を読み、広い台座、くびれた柱、離れて見える三灯を探す。
+function standScore(pixels,w,h){
+ let rows=[],left=w,right=-1;
+ for(let y=0;y<h;y++){
+ let spans=[];
+ for(let x=0;x<w;x++){
+ if(!pixels[4*(y*w+x)+3])continue;
+ left=min(left,x);right=max(right,x);
+ let last=spans[spans.length-1];
+ if(last&&x-last[1]<=2)last[1]=x;else spans.push([x,x])
+ }
+ if(spans.length)rows.push(spans)
+ }
+ let height=rows.length,width=right-left+1;
+ if(height<32||width<20)return 0;
+ let foot=0,stem=0,lights=0;
+ rows.forEach((spans,i)=>{
+ let y=i/height,first=spans[0],last=spans[spans.length-1];
+ let span=(last[1]-first[0]+1)/width,center=((first[0]+last[1])/2-left)/width;
+ if(abs(center-.5)>.19)return;
+ if(y<.14&&spans.length===1)foot=max(foot,span);
+ if(y>.16&&y<.48&&span<.39)stem++;
+ if(y>.61&&span>.58&&spans.length>=3){
+ let gaps=0;
+ for(let k=1;k<spans.length;k++)if(spans[k][0]-spans[k-1][1]-1>=width*.064)gaps++;
+ if(gaps>=2)lights++
+ }
+ });
+ if(foot<.28||stem<height*.10||lights<height*.065)return 0;
+ return (stem+2*lights)/height-abs(foot-.51)*.35+1
+}
+function inspectStand(raw){
+ const scene=new T.Scene(),base=group(scene),fit=group(base),pivot=group(fit),bounds=new T.Box3(),size=new T.Vector3();
+ pivot.add(raw);
+ const white=flat(0xffffff,{side:T.DoubleSide});
+ scene.overrideMaterial=white;
+ raw.traverse(o=>{if(o.isMesh)o.material=standMetal});
+ const w=96,h=144,pixels=new Uint8Array(w*h*4),target=new T.WebGLRenderTarget(4*w,3*h);
+ const atlas=new Uint8Array(w*h*4*12);
+ const old=rn.getRenderTarget(),alpha=rn.getClearAlpha(),color=rn.getClearColor(new T.Color()),auto=rn.autoClear;
+ // 正面12候補、卓上は各候補の4視点を一枚ずつにまとめる。
+ function capture(view,i){
+ target.viewport.set(i%4*w,Math.floor(i/4)*h,w,h);
+ rn.setRenderTarget(target);
+ rn.render(scene,view);
+ }
+ function scoreAt(i){
+ for(let y=0;y<h;y++){
+ let offset=((Math.floor(i/4)*h+y)*4+i%4)*w*4;
+ pixels.set(atlas.subarray(offset,offset+w*4),y*w*4)
+ }
+ return standScore(pixels,w,h)
+ }
+ base.updateMatrixWorld(true);
+ const original=new T.Box3().setFromObject(raw,true);
+ function pose(x,z,y){
+ pivot.rotation.set(x*pi/2,y*pi/2,z*pi/2,'YXZ');
+ pivot.updateMatrix();
+ bounds.copy(original).applyMatrix4(pivot.matrix).getSize(size);
+ fit.scale.set(.74/size.x,1.22/size.y,.38/size.z);
+ bounds.getCenter(fit.position).multiply(fit.scale).negate();
+ fit.position.y=-bounds.min.y*fit.scale.y
+ }
+ try{
+ rn.setRenderTarget(target);rn.setClearColor(0,0);rn.autoClear=false;rn.clear();
+ const front=new T.OrthographicCamera(-.44,.44,1.27,-.05,.1,10);
+ front.position.z=4;
+ const poses=[],choices=[];
+ // 六通りの上向きと、腕を正面に向ける二通りの回転を描き比べる。
+ for(let [x,z] of [[0,0],[2,0],[1,0],[-1,0],[0,1],[0,-1]])for(let y of [0,1]){
+ pose(x,z,y);
+ capture(front,poses.length);poses.push([x,z,y])
+ }
+ rn.readRenderTargetPixels(target,0,0,4*w,3*h,atlas);
+ for(let i=0;i<poses.length;i++){
+ let score=scoreAt(i);
+ if(score>0)choices.push({score,angles:poses[i]})
+ }
+ choices.sort((a,b)=>b.score-a.score);
+ for(const choice of choices){
+ base.position.set(0,0,0);
+ pose(...choice.angles);rn.clear();
+ let slot=0;
+ // 通常の縦画面で左右の燭台が占める範囲を切り出し、斜め上からも三灯を確認する。
+ for(let [x,z,d,e,aim] of [[1.29,-.62,7.86,.49,2.10],[1.34,-.69,8.55,.4,2.42]]){
+ const view=new T.PerspectiveCamera(54,390/640,.09,60);
+ view.position.set(0,aim+d*sin(e),d*cos(e));view.lookAt(0,aim,0);view.updateMatrixWorld();
+ for(let side of [-1,1]){
+ base.position.set(side*x,2.024,z);
+ view.clearViewOffset();
+ let mid=new T.Vector3(side*x,2.634,z).project(view);
+ view.setViewOffset(390,640,195*(1+mid.x)-w/2,320*(1-mid.y)-h/2,w,h);
+ capture(view,slot++)
+ }
+ }
+ rn.readRenderTargetPixels(target,0,0,4*w,h,atlas);
+ let passed=true;
+ for(let i=0;i<slot;i++)if(!scoreAt(i))passed=false;
+ if(!passed)continue;
+ base.position.set(0,0,0);
+ const profile=standSections(base);
+ if(!profile.length)continue;
+ scene.remove(base);
+ return {root:base,profile}
+ }
+ return null
+ }finally{
+ rn.autoClear=auto;rn.setRenderTarget(old);rn.setClearColor(color,alpha);target.dispose();white.dispose()
+ }
+}
+// 高さ20段の各帯をさらに幅約0.049で切り、腕の曲がりに沿って奥行きを測る。
+function standSections(root){
+ const count=20,cols=15,dy=1.22/count,dx=.74/cols;
+ const cells=Array.from({length:count*cols},()=>[]);
+ // 三角形を四つの平面で順に切る。交点用の領域はモデル全体で再利用する。
+ const buffer=()=>Array.from({length:8},()=>new T.Vector3());
+ const tri=buffer(),lower=buffer(),band=buffer(),left=buffer(),cell=buffer();
+ function clip(src,n,dst,key,bound,sign){
+ let m=0;
+ for(let i=0;i<n;i++){
+ const a=src[i],b=src[(i+1)%n],u=(a[key]-bound)*sign,v=(b[key]-bound)*sign;
+ if(u>=0)dst[m++].copy(a);
+ if((u<0&&v>0)||(u>0&&v<0))dst[m++].copy(a).lerp(b,u/(u-v))
+ }
+ return m
+ }
+ root.updateMatrixWorld(true);
+ root.traverse(o=>{
+ if(!o.isMesh)return;
+ const g=o.geometry,pos=g.getAttribute('position'),idx=g.index;
+ for(let i=0,n=idx?idx.count:pos.count;i+2<n;i+=3){
+ for(let j=0;j<3;j++)tri[j].fromBufferAttribute(pos,idx?idx.getX(i+j):i+j).applyMatrix4(o.matrixWorld);
+ const [a,b,c]=tri;
+ const first=clamp(Math.floor(min(a.y,b.y,c.y)/dy),0,count-1);
+ const last=clamp(Math.floor(max(a.y,b.y,c.y)/dy),0,count-1);
+ for(let k=first;k<=last;k++){
+ let m=clip(tri,3,lower,'y',k*dy,1);
+ m=clip(lower,m,band,'y',(k+1)*dy,-1);
+ let xmin=Infinity,xmax=-Infinity;
+ for(let j=0;j<m;j++){xmin=min(xmin,band[j].x);xmax=max(xmax,band[j].x)}
+ const start=max(0,Math.floor((xmin+.37)/dx)),end=min(cols-1,Math.floor((xmax+.37)/dx));
+ for(let col=start;col<=end;col++){
+ let t=clip(band,m,left,'x',col*dx-.37,1);
+ t=clip(left,t,cell,'x',(col+1)*dx-.37,-1);
+ if(!t)continue;
+ let l=Infinity,r=-Infinity,f=Infinity,bk=-Infinity;
+ for(let j=0;j<t;j++){
+ const v=cell[j];
+ l=min(l,v.x);r=max(r,v.x);f=min(f,v.z);bk=max(bk,v.z)
+ }
+ cells[k*cols+col].push([l,r,f,bk])
+ }
+ }
+ }
+ });
+ const profile=[];
+ cells.forEach((ranges,i)=>{
+ if(!ranges.length)return;
+ ranges.sort((a,b)=>a[0]-b[0]);
+ const spans=[];
+ for(let range of ranges){
+ const s=spans[spans.length-1];
+ if(!s||range[0]>s[1]+.0001)spans.push(range);
+ else{s[1]=max(s[1],range[1]);s[2]=min(s[2],range[2]);s[3]=max(s[3],range[3])}
+ }
+ for(let [l,r,f,b] of spans){
+ if(r-l<.001||b-f<.001)continue;
+ profile.push([(l+r)/2,(Math.floor(i/cols)+.5)*dy,(f+b)/2,r-l,dy,b-f])
+ }
+ });
+ return profile
+}
+function playStand(p){
+ if(uprightSilver){
+ p.add(uprightSilver.root.clone(true));
+ return uprightSilver.profile.map(a=>part(...a))
+ }
+ const m=standMetal,parts=[];
+ function piece(mat,x,y,r,h){
+ cyl(p,mat,x,y,0,r,h);parts.push(part(x,y,0,r,h))
+ }
+ piece(m,0,.03,.19,.06);piece(m,0,.41,.035,.70);
+ ring(p,m,.045,.174,.014);
+ lathe(p,m,[[.159,.06],[.112,.083],[.067,.10],[.035,.16]]);
+ parts.push(part(0,.08,0,.115,.04),part(0,.13,0,.057,.06));
+ ball(p,m,0,.42,0,.069,.063,.069);parts.push(part(0,.42,0,.069,.126));
+ for(let x of [-.29,0,.29]){
+ let top=x?1.10:1.22,seat=top-.36;
+ if(x){
+ const path=[[0,.55,0],[x*.48,.47,0],[x*.87,.51,0],[x,.62,0],[x,seat,0]];
+ tube(p,m,path,.025);
+ const curve=new T.CatmullRomCurve3(path.map(v=>new T.Vector3(...v)));
+ let a=curve.getPoint(0);
+ for(let i=1;i<=8;i++){
+ let b=curve.getPoint(i/8);
+ parts.push(part((a.x+b.x)/2,(a.y+b.y)/2,0,abs(b.x-a.x)+.05,abs(b.y-a.y)+.05,.05));
+ a=b
+ }
+ }else piece(m,0,.81,.025,.10);
+ piece(m,x,seat+.03,.08,.06);ring(p,m,seat+.05,.071,.009,x);
+ piece(china,x,top-.15,.05,.30);
+ cyl(p,dark,x,top+.012,0,.006,.024);
+ lathe(group(p,x,top,0),bright,[[0,.01],[.024,.016],[.033,.039],[.026,.065],[0,.11]],12);
+ ball(p,ivory,x,top+.038,.021,.017,.026,.015)
+ }
+ return parts
 }
 function candle(p){
  lathe(p,silver,[[0,0],[.18,0],[.18,.05],[.1,.10],[.06,.16],[.03,.38],[.075,.47],[.04,.55],[.04,.84]]);
@@ -5364,15 +5596,29 @@ let level=0,mode='title',items=[],timer=0,total=0,bill=0,cleared=0,loss=0,speed=
 const decor=group(stage),ware=group(stage);
 function add(id,x,z,cost,base=0){
  const [r,h,m,limit,vmax]=specs[id],body=group(ware,x,2.031+base+h/2,z),spin=group(body),shape=group(spin,0,-h/2);
- let parts=make(shape,id),sz=models[id]&&models[id].size;
- if(!parts)parts=sz?[part(0,sz.y/2,0,sz.x,sz.y,sz.z)]:id==='silver'?[part(0,h/2,0,.74,h,.38)]:[part(0,h/2,0,r,h)];
+ const stand=id==='silver';
+ let parts=stand?playStand(shape):make(shape,id),sz=!stand&&models[id]&&models[id].size;
+ if(!parts)parts=sz?[part(0,sz.y/2,0,sz.x,sz.y,sz.z)]:[part(0,h/2,0,r,h)];
  for(let a of parts)a.original[0].y-=h/2;
  let p={id,parts,r:sz?sz.x/2:r,h:sz?sz.y:h,m,limit:limit-base*.085,vmax,cost:cost*10000,base,x,z,y:body.position.y,body,spin,shadow:shadow(ware,x,2.042+base,z,r*3.2,r*2.5),vx:0,vy:0,vz:0,tilt:0,omega:0,roll:0,rollAngle:0,heading:0,started:false,off:false,broken:false,age:0,index:items.length};
+ if(stand){
+ const bottom=min(...parts.map(a=>a.original[0].y-a.half));
+ p.feet=parts.filter(a=>a.original[0].y-a.half<=bottom+.0001);
+ p.footRadius=0;
+ for(let foot of p.feet){
+ const c=foot.original[0];
+ for(let v of foot.rim)for(let s of [-1,1])
+ p.footRadius=max(p.footRadius,Math.hypot(c.x+s*v.x,c.z+s*v.z))
+ }
+ p.shadow.scale.set(.78,.69,1);
+ restStand(p,0)
+ }
  items.push(p);return p
 }
 function setup(show){
  ware.clear();decor.clear();items=[];resetEffects();stage.rotation.set(0,0,0);stage.position.set(0,0,0);
  scroll=press=drift=timer=sway=loss=shake=stop=0;cloth.visible=true;focus=null;
+ drape();
  fan.visible=level>=1;cat.visible=level>=2;
  if(cat.visible&&models.cat&&!catModel)buildCat();
  if(show){
@@ -5393,7 +5639,6 @@ function setup(show){
  }else{
  add('vase',0,-.55,80);for(let s of [-1,1]){add('silver',s*1.34,-.69,20);add('plate',s*1.04,.5,10);add('stem',s*.36,.73,15)}
  }
- drape()
 }
 const effects=[],paperMats=[bright,ivory,flat(0xff6a7f),neon];
 const porcelainChips=[china,china,gold],metalChips=[silver,gold],glassChips=[rim,glint,gold];
@@ -5441,6 +5686,7 @@ function wobble(){
  if(mixer)mixer.update(1/60);legs.forEach((l,i)=>l.rotation.z=sin(t*tau*2)*(i===1||i===2?1:-1)*.62);
  for(let p of items){
  let a=sway*(level?.087:.024)*(p.h/(p.r+p.h))*(1+p.base*.6);
+ if(p.id==='silver'){restStand(p,a);continue}
  p.body.rotation.z=-a;p.body.position.x=p.x+a*(p.h*.5+p.base);p.body.position.y=p.y+.5*p.r*abs(a)
  }
  $('needle').style.left='calc('+(50+sway*46)+'% - 3px)';
@@ -5476,9 +5722,25 @@ function extent(a,n){
  for(let v of a.rim)r=max(r,abs(v.dot(n)));
  return r+a.half*abs(a.up.dot(n))
 }
-function orient(p){
- p.body.rotation.set(p.tilt,p.heading,0,'YXZ');
- p.spin.rotation.y=p.roll-p.heading+(p.index%2?1:-1)*p.rollAngle;
+function restStand(p,a){
+ p.body.rotation.set(0,0,-a);
+ measureSupport(p);
+ const x=p.x+sin(a)*p.h*.5,center=clothHeight(p.x,p.z);
+ let y=center+cos(a)*p.h*.5;
+ // 支点は傾いた台座の下面。布の外に出た縁は支えに数えない。
+ for(let foot of p.feet){
+ const fx=x+foot.local.x-foot.half*foot.up.x;
+ const fy=foot.local.y-foot.half*foot.up.y,fz=p.z+foot.local.z-foot.half*foot.up.z;
+ y=max(y,clothHeight(fx,fz)-fy);
+ for(let v of foot.rim)for(let s of [-1,1]){
+ y=max(y,clothHeight(fx+s*v.x,fz+s*v.z)-fy-s*v.y)
+ }
+ }
+ p.y=Number.isFinite(y)?y:2.004+p.support;
+ p.body.position.set(x,p.y,p.z);
+ p.shadow.position.set(p.x,(Number.isFinite(center)?center:p.y-p.support)+.009,p.z)
+}
+function measureSupport(p){
  rotation.multiplyQuaternions(p.body.quaternion,p.spin.quaternion);
  p.support=0;
  for(let a of p.parts){
@@ -5486,6 +5748,42 @@ function orient(p){
  a.height=extent(a,vertical);
  p.support=max(p.support,a.height-a.local.y)
  }
+}
+// 横倒しでは台座と腕の張り出しが違う。両側の接点を結ぶ傾きを転がるたびに求める。
+function restingPitch(parts,spin){
+ let sx=-sin(spin),sz=cos(spin),slope=0;
+ for(let k=0;k<4;k++){
+ let bottom=-Infinity,top=-Infinity,lowY=0,highY=0;
+ for(let a of parts){
+ const c=a.original[0];
+ let z=c.x*sx+c.z*sz;
+ let r=0;
+ for(let i=1;i<=a.rim.length;i++){
+ const v=a.original[i];r=max(r,abs(v.x*sx+v.z*sz))
+ }
+ for(let y of [c.y-a.half,c.y+a.half]){
+ let h=z+r+y*slope;
+ if(y<0&&h>bottom){bottom=h;lowY=y}
+ if(y>=0&&h>top){top=h;highY=y}
+ }
+ }
+ if(highY-lowY<.01||abs(bottom-top)<.0001)break;
+ slope=clamp(slope+(bottom-top)/(highY-lowY),-.45,.45)
+ }
+ return Math.atan(slope)
+}
+function orient(p){
+ p.spin.rotation.y=p.roll-p.heading+(p.index%2?1:-1)*p.rollAngle;
+ let pitch=p.tilt;
+ if(p.id==='silver'){
+ if(!p.off){
+ let k=clamp((p.tilt-1.17)/(pi/2-1.17));
+ p.pitchOffset=k?k*k*(3-2*k)*restingPitch(p.parts,p.spin.rotation.y):0
+ }
+ pitch+=p.pitchOffset||0
+ }
+ p.body.rotation.set(pitch,p.heading,0,'YXZ');
+ measureSupport(p)
 }
 // 分離軸で部位同士の重なりを確認し、台に沿って離すのに必要な距離を求める。
 function overlap(a,b,hit){
@@ -5510,8 +5808,11 @@ function overlap(a,b,hit){
 }
 function contact(p,q){
  let hit={depth:0};
+ const hasStand=p.id==='silver'||q.id==='silver';
+ if(hasStand&&Math.hypot(p.x-q.x,p.z-q.z)>Math.hypot(p.h/2,p.r,.19)+Math.hypot(q.h/2,q.r,.19))return;
  for(let a of p.parts)for(let b of q.parts){
  delta.set(q.x-p.x,q.y-p.y,q.z-p.z).add(b.local).sub(a.local);
+ if(hasStand&&(abs(delta.x)>=extent(a,xAxis)+extent(b,xAxis)||abs(delta.z)>=extent(a,zAxis)+extent(b,zAxis)))continue;
  overlap(a,b,hit)
  }
  let {depth,nx,nz}=hit;if(!depth)return;
@@ -5523,22 +5824,27 @@ function contact(p,q){
  if(speed>.7){let a=ratio>.5?p:q;a.omega=max(a.omega,speed*2.3);a.heading=Math.atan2(a.vx,a.vz)}
  }
 }
+const xAxis=new T.Vector3(1,0,0),zAxis=new T.Vector3(0,0,1);
 function physics(dt){
  for(let p of items){
  if(p.broken)continue;
  if(!p.started&&scroll>=p.z+1.43)launch(p);
- if(!p.started)continue;
+ if(!p.started){
+ if(p.id==='silver')restStand(p,-p.body.rotation.z*.86);
+ continue
+ }
  p.age+=dt;
  if(!p.off){
  if(p.tilt<pi/2){
  p.tilt+=p.omega*dt;
  if(p.tilt>=pi/2){p.tilt=pi/2;p.omega=0}
- else if(p.tilt>Math.atan2(p.r,p.h)&&p.omega>0)p.omega+=dt*6;
+ else if(p.tilt>Math.atan2(p.footRadius||p.r,p.h)&&p.omega>0)p.omega+=dt*6;
  else if(p.omega<3.5){p.omega+=(-p.tilt*75-9*p.omega)*dt;if(p.tilt<0){p.tilt=0;p.omega=0}}
  }else{
- let turn=(p.index%2?1:-1)*min(dt*min(4,Math.hypot(p.vx,p.vz)/p.r),max(0,pi*.5-p.rollAngle));
+ let radius=p.id==='silver'?max(.025,p.support):p.r;
+ let turn=(p.index%2?1:-1)*min(dt*min(4,Math.hypot(p.vx,p.vz)/radius),max(0,pi*.5-p.rollAngle));
  p.heading+=turn;p.rollAngle+=abs(turn);
- p.roll+=(p.vx*cos(p.heading)-p.vz*sin(p.heading))*dt/p.r
+ p.roll+=(p.vx*cos(p.heading)-p.vz*sin(p.heading))*dt/radius*(p.id==='silver'?-1:1)
  }
  }else p.tilt+=dt*(p.omega+2);
  orient(p);
@@ -5555,7 +5861,7 @@ function physics(dt){
  else if(p.base){p.base=0;p.omega+=3.7;p.vx+=(p.x<0?-1:1)*1.2;p.vz+=1}
  }
  p.vy-=12*dt;p.y+=p.vy*dt;
- if(p.y<=ground+p.support){
+ if(p.y<=ground+p.support||(!p.off&&p.id==='silver')){
  if(p.off){
  if(p.bounced){crash(p);continue}
  p.bounced=true;p.y=p.support;p.vy=-p.vy*.24;p.vx*=.42;p.vz*=.42;p.omega=2;
@@ -5576,6 +5882,12 @@ function physics(dt){
  for(let p of items)if(p.started&&!p.broken){
  p.body.position.set(p.x,p.y,p.z);
  p.shadow.position.set(p.x,p.off?.025:2.012+p.base,p.z);
+ if(p.id==='silver'&&!p.off){
+ let t=sin(p.tilt),shift=(1-t)*p.h*.5*t;
+ p.shadow.position.x-=shift*sin(p.heading);p.shadow.position.z-=shift*cos(p.heading);
+ p.shadow.rotation.set(-pi/2,p.heading,0,'YXZ');
+ p.shadow.scale.set(.78+.24*t,.69+1.13*t,1)
+ }
  }
 }
 let ac=null,AC=window.AudioContext||window.webkitAudioContext,noise=null,music=null,rollAt=0,clinkAt=0;
@@ -5777,11 +6089,11 @@ function camera(){
 function update(){
  let dt=1/60;time+=dt;timer+=dt;shake=max(0,shake-dt);press+=((active?1:0)-press)*.18;
  if(mode==='ready'){
+ drape();
  wobble();
  if(active&&time>=rollAt){rollAt=time+1/(12+10*press);tone(1600,.075,.095,0,true,650)}
  if(abs(sway)>.68&&time>clinkAt){tone(1850,.09,.027);tone(2250,.06,.019,.06);clinkAt=time+.36}
- }
- if(mode==='pull'||mode==='follow'){
+ }else if(mode==='pull'||mode==='follow'){
  stage.rotation.z*=.86;stage.rotation.y*=.86;stage.position.x*=.86;
  let slow=mode==='follow'&&timer<.8;
  if(mode==='pull'){
@@ -5790,10 +6102,13 @@ function update(){
  }else if(cloth.visible){
  scroll+=max(12,pullRate)*dt;if(scroll>5.25)cloth.visible=false
  }
+ if(cloth.visible)drape();
  physics(dt*(slow?.4:1));
  if(mode==='follow'&&timer>2.65&&!items.some(p=>p.off&&!p.broken))report()
- }else if(mode==='report'&&ending&&timer>=2.4)endGame();
- if(cloth.visible)drape();
+ }else{
+ if(mode==='report'&&ending&&timer>=2.4)endGame();
+ if(cloth.visible)drape()
+ }
  animateEffects(dt);highlights();camera()
 }
 function draw(){rn.render(sc,cam)}
